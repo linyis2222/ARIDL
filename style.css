@@ -1222,3 +1222,234 @@ body {
     width: 30px;
   }
 }
+
+
+/* ==============================
+   Inline Level Editor
+   ============================== */
+
+#map-edit-button {
+  margin: 0 0 18px 12px;
+  padding: 7px 15px;
+  border: 1px solid #d5d5dc;
+  border-radius: 8px;
+  background: #fff;
+  color: #333;
+  font-weight: 700;
+  cursor: pointer;
+  transition: 0.15s ease;
+}
+
+#map-edit-button:hover {
+  background: #f0f5ff;
+  border-color: #4287f5;
+  color: #2868d9;
+}
+
+/* Bottom save bar */
+
+#aridl-save-bar {
+  position: fixed;
+  left: 50%;
+  bottom: 20px;
+  transform: translateX(-50%);
+  z-index: 9000;
+
+  width: min(620px, calc(100% - 32px));
+  box-sizing: border-box;
+
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+
+  padding: 14px 18px;
+  background: #20232b;
+  color: white;
+  border: 1px solid #414550;
+  border-radius: 14px;
+  box-shadow: 0 10px 35px rgba(0, 0, 0, 0.2);
+}
+
+#aridl-save-bar span {
+  font-size: 14px;
+  font-weight: 600;
+}
+
+#aridl-save-bar button,
+.aridl-primary-button {
+  border: none;
+  border-radius: 8px;
+  padding: 11px 18px;
+  background: #4287f5;
+  color: white;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+#aridl-save-bar button:hover,
+.aridl-primary-button:hover {
+  background: #2868d9;
+}
+
+#aridl-save-bar button:disabled,
+.aridl-primary-button:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+/* Modal */
+
+.aridl-modal-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 11000;
+
+  display: flex;
+  align-items: center;
+  justify-content: center;
+
+  padding: 16px;
+  box-sizing: border-box;
+
+  background: rgba(15, 20, 30, 0.58);
+  backdrop-filter: blur(5px);
+}
+
+.aridl-modal {
+  width: min(520px, 100%);
+  max-height: min(85vh, 850px);
+  overflow-y: auto;
+  box-sizing: border-box;
+
+  padding: 28px;
+  border: 1px solid #e7e8ed;
+  border-radius: 18px;
+  background: #fff;
+  color: #20232b;
+
+  box-shadow: 0 20px 70px rgba(0, 0, 0, 0.25);
+}
+
+.aridl-modal h2 {
+  margin: 0 0 8px;
+  font-size: 23px;
+}
+
+.aridl-modal h3 {
+  margin: 22px 0 10px;
+  font-size: 15px;
+}
+
+.aridl-modal > p {
+  color: #777;
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.aridl-edit-form {
+  display: grid;
+  gap: 14px;
+  margin-top: 22px;
+}
+
+.aridl-field {
+  display: grid;
+  gap: 7px;
+  font-size: 13px;
+  font-weight: 700;
+  color: #555;
+}
+
+.aridl-field input,
+.aridl-input,
+.aridl-textarea {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 11px 12px;
+  border: 1px solid #dfe1e7;
+  border-radius: 9px;
+  background: #fafbfc;
+  color: #222;
+  font: inherit;
+  outline: none;
+}
+
+.aridl-field input:focus,
+.aridl-input:focus,
+.aridl-textarea:focus {
+  border-color: #4287f5;
+  box-shadow: 0 0 0 3px rgba(66, 135, 245, 0.1);
+}
+
+.aridl-modal-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 9px;
+  margin-top: 22px;
+}
+
+.aridl-secondary-button {
+  padding: 10px 17px;
+  border: 1px solid #ddd;
+  border-radius: 8px;
+  background: #fff;
+  color: #444;
+  cursor: pointer;
+}
+
+.aridl-secondary-button:hover {
+  background: #f3f3f5;
+}
+
+.aridl-pending-list {
+  display: grid;
+  gap: 8px;
+}
+
+.aridl-pending-item {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 12px;
+  border: 1px solid #e8e9ee;
+  border-radius: 9px;
+  background: #f8f9fb;
+  font-size: 13px;
+}
+
+.aridl-pending-item span {
+  color: #777;
+}
+
+.aridl-textarea {
+  min-height: 130px;
+  margin-top: 10px;
+  resize: vertical;
+}
+
+.aridl-hint {
+  font-size: 12px !important;
+  color: #888 !important;
+}
+
+@media (max-width: 600px) {
+  #aridl-save-bar {
+    bottom: 12px;
+    padding: 11px 12px;
+  }
+
+  #aridl-save-bar span {
+    font-size: 12px;
+  }
+
+  #aridl-save-bar button {
+    padding: 10px 12px;
+    font-size: 12px;
+    white-space: nowrap;
+  }
+
+  .aridl-modal {
+    padding: 20px;
+  }
+}
