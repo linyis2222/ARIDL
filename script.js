@@ -44,7 +44,7 @@ async function fetchGddlInfo(id) {
                 {
                     method: "GET",
                     headers: {
-                        apikey: SUPABASE_KEY,
+                        apikey: SUPABASE_ANON_KEY,
                     },
                 }
             );
