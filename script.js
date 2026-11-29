@@ -1,5 +1,13 @@
+// ARIDL frontend - Supabase REST + Edge Function
+// Configure these two public values before deployment.
+const SUPABASE_URL = "https://mmxwlpvginfsgpdpokie.supabase.co";
+const SUPABASE_ANON_KEY = "sb_publishable_TAL0_6diZKq05GYb55D1qQ_PKfm8Cm_";
+
+const ADMIN_API_URL = `${SUPABASE_URL}/functions/v1/admin-api`;
+
 let demons = [];
 let changeLog = [];
+let developerToken = null;
 
 const loadingMessages = [
   "사이트 로딩중...",
@@ -7,880 +15,695 @@ const loadingMessages = [
   "글렁거스 털 정리중...",
   "먼지 터는중...",
   "사이트 정리중...",
-  "빗자루질중..."
+  "빗자루질중...",
 ];
 
-const API_URL = "https://aridl-database.onrender.com";
+const $ = (id) => document.getElementById(id);
+
+let mapList;
+let mapDetailsDiv;
+let changeLogDiv;
+let btnMain;
+let btnList;
+let btnChangelog;
+let mainPage;
+let listPage;
+let developerPage;
+let searchInput;
+let loadingScreen;
+let loadingText;
+let leftPanel;
+let toggleListBtn;
+
+function escapeHtml(value) {
+  return String(value ?? "").replace(/[&<>"']/g, (char) => ({
+    "&": "&amp;",
+    "<": "&lt;",
+    ">": "&gt;",
+    '"': "&quot;",
+    "'": "&#39;",
+  })[char]);
+}
+
+function showLoading(message = null) {
+  if (!loadingScreen || !loadingText) return;
+
+  const text = message || loadingMessages[
+    Math.floor(Math.random() * loadingMessages.length)
+  ];
+
+  loadingText.textContent = text;
+  loadingScreen.classList.remove("hidden");
+}
+
+function hideLoading() {
+  loadingScreen?.classList.add("hidden");
+}
+
+function showError(message, error) {
+  console.error(error);
+  alert(message);
+}
+
+async function readSupabase(table, query = "") {
+  const response = await fetch(
+    `${SUPABASE_URL}/rest/v1/${table}?${query}`,
+    {
+      headers: {
+        apikey: SUPABASE_ANON_KEY,
+        Authorization: `Bearer ${SUPABASE_ANON_KEY}`,
+      },
+    },
+  );
+
+  const data = await response.json().catch(() => null);
+
+  if (!response.ok) {
+    throw new Error(data?.message || data?.hint || `Supabase read failed (${response.status})`);
+  }
+
+  return data;
+}
+
+async function adminRequest(path, method = "GET", body = undefined) {
+  if (!developerToken) {
+    throw new Error("관리자 로그인이 필요합니다.");
+  }
+
+  const response = await fetch(`${ADMIN_API_URL}${path}`, {
+    method,
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${developerToken}`,
+    },
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+  });
+
+  const data = await response.json().catch(() => ({}));
+
+  if (!response.ok) {
+    if (response.status === 401) {
+      developerToken = null;
+      if (developerPage) developerPage.style.display = "none";
+    }
+
+    throw new Error(data.error || `Request failed (${response.status})`);
+  }
+
+  return data;
+}
 
 async function loadLevels(showLoader = true) {
+  if (showLoader) showLoading();
+
   try {
-    if (showLoader) {
-      showLoading();
-    }
-
-    const response = await fetch(`${API_URL}/api/levels`);
-
-    if (!response.ok) {
-      throw new Error("Failed to load levels");
-    }
-
-    demons = await response.json();
-
+    demons = await readSupabase("levels", "select=*&order=rank.asc");
     buildLeftList();
-
   } catch (error) {
-    console.error(error);
-
-    alert("레벨 데이터를 불러오지 못했습니다.");
-
+    showError("레벨 데이터를 불러오지 못했습니다. Supabase URL과 공개 키, RLS 정책을 확인해주세요.", error);
   } finally {
-    if (showLoader) {
-      hideLoading();
-    }
+    if (showLoader) hideLoading();
   }
 }
 
 async function loadChangeLog() {
   try {
-    const response = await fetch(`${API_URL}/api/changelog`);
-
-    if (!response.ok) {
-      throw new Error("Failed to load changelog");
-    }
-
-    changeLog = await response.json();
-
+    changeLog = await readSupabase("changelog", "select=*&order=id.desc");
     renderChangeLog();
   } catch (error) {
-    console.error(error);
-
-    alert("Change Log를 불러오지 못했습니다.");
+    showError("Change Log를 불러오지 못했습니다.", error);
   }
 }
 
-/* ===========================
-    DOM references (전역 변수로 선언)
-    =========================== */
-let mapList;
-let mapDetailsDiv;
-let changeLogDiv;
-
-let btnList;
-let btnChangelog;
-
-let mapRank;
-let mapName;
-let mapPublisher;
-let mapVideo;
-let mapId;
-let mapGddltier;
-let mapIdstier;
-
-// 💡 검색창 요소 ID: index.html의 'search-input'과 일치하도록 수정되었습니다.
-let searchInput;
-
-function escapeHtml(str) {
-  return String(str || "").replace(/[&<>"']/g, function (m) {
-    return {
-      "&": "&amp;",
-      "<": "&lt;",
-      ">": "&gt;",
-      '"': "&quot;",
-      "'": "&#39;",
-    }[m];
-  });
-}
-
-// ===========================
-// 좌측 리스트 생성 (검색 기능, 절대 순위, 자동 선택 기능 포함)
-// ===========================
 function buildLeftList() {
   if (!mapList) return;
 
-  mapList.innerHTML = "";
+  mapList.replaceChildren();
 
-  const keyword = searchInput ? searchInput.value.trim().toLowerCase() : "";
+  const keyword = searchInput?.value.trim().toLowerCase() || "";
   const filteredDemons = keyword
-    ? demons.filter((d) => d.name.toLowerCase().includes(keyword))
+    ? demons.filter((level) => String(level.name).toLowerCase().includes(keyword))
     : demons;
 
-  let firstLiElement = null; // 첫 번째 생성된 li 요소를 저장할 변수
-  let firstDemonData = null; // 첫 번째 생성된 맵의 데이터를 저장할 변수
+  let firstItem = null;
 
-  filteredDemons.forEach((d, index) => {
-    const rank = d.rank;
+  filteredDemons.forEach((demon) => {
+    const rank = Number(demon.rank);
 
-    let separator = null;
     if (!keyword) {
-      // ⭐️ 구분 라벨 표시: 원래 순위(rank)를 기준으로 구분선을 표시합니다.
+      let separator = null;
+
       if (rank === 1) separator = "Main List (#1 ~ #75)";
       else if (rank === 76) separator = "Extended List (#76 ~ #150)";
       else if (rank === 151) separator = "Legacy List (#151 ~)";
+
+      if (separator) {
+        const separatorItem = document.createElement("li");
+        separatorItem.textContent = separator;
+        separatorItem.classList.add("separator");
+        mapList.appendChild(separatorItem);
+      }
     }
 
-    if (separator) {
-      const sepLi = document.createElement("li");
-      sepLi.textContent = separator;
-      sepLi.classList.add("separator");
-      mapList.appendChild(sepLi);
-    }
-
-    const li = document.createElement("li");
-
+    const item = document.createElement("li");
     const rankSpan = document.createElement("span");
     rankSpan.textContent = `#${rank} `;
     rankSpan.style.fontWeight = "bold";
     rankSpan.style.marginRight = "6px";
 
     const nameSpan = document.createElement("span");
-    nameSpan.textContent = d.name;
+    nameSpan.textContent = demon.name;
     nameSpan.classList.add("name");
-    nameSpan.addEventListener("click", () => selectMap(d, li));
+    nameSpan.addEventListener("click", () => selectMap(demon, item));
 
-    li.appendChild(rankSpan);
-    li.appendChild(nameSpan);
-    mapList.appendChild(li);
+    item.append(rankSpan, nameSpan);
+    mapList.appendChild(item);
 
-    // ⭐️ 자동 선택 로직: 리스트를 새로 만들 때 첫 번째 맵을 저장합니다.
-    if (!firstLiElement) {
-      firstLiElement = li;
-      firstDemonData = d;
-    }
+    if (!firstItem) firstItem = { demon, item };
   });
 
-  // ⭐️ 리스트 생성 완료 후, 첫 번째 항목을 자동으로 선택합니다.
-  if (firstDemonData && firstLiElement) {
-    selectMap(firstDemonData, firstLiElement);
-  } else {
-    // 검색 결과가 없을 때 상세 정보를 숨깁니다.
-    if (mapDetailsDiv) mapDetailsDiv.style.display = "none";
+  if (firstItem) {
+    selectMap(firstItem.demon, firstItem.item);
+  } else if (mapDetailsDiv) {
+    mapDetailsDiv.style.display = "none";
   }
 }
 
-// ===========================
-// map 상세 표시 (기존 selectMap 함수 그대로 유지)
-// ===========================
-function selectMap(demon, liElement) {
-  // ⭐️ 상세 패널을 표시하고 Change Log를 숨깁니다.
+function selectMap(demon, item) {
+  if (!demon) return;
+
   if (mapDetailsDiv) mapDetailsDiv.style.display = "";
   if (changeLogDiv) changeLogDiv.style.display = "none";
 
-  mapRank.textContent = "#" + demon.rank;
-  mapName.textContent = demon.name;
-  mapPublisher.innerHTML = `<span class="tag">PUBLISHER</span><span class="value">${escapeHtml(demon.publisher)}</span>`;
-  mapVideo.innerHTML = `<iframe src="${escapeHtml(demon.video)}" allowfullscreen></iframe>`;
-  mapId.innerHTML = `<span class="tag">ID</span><span class="value">${escapeHtml(demon.id)}</span>`;
-  mapGddltier.innerHTML = `<span class="tag">GDDL Tier</span><span class="value">${escapeHtml(demon.gddltier)}</span>`;
-  mapIdstier.innerHTML = `<span class="tag">IDS Tier</span><span class="value">${escapeHtml(demon.idstier)}</span>`;
+  const setInfo = (element, label, value) => {
+    if (!element) return;
+    const tag = document.createElement("span");
+    tag.className = "tag";
+    tag.textContent = label;
 
-  document
-    .querySelectorAll("#map-list li")
-    .forEach((el) => el.classList.remove("active"));
-  if (liElement) liElement.classList.add("active");
+    const content = document.createElement("span");
+    content.className = "value";
+    content.textContent = value ?? "";
 
-  btnList.classList.add("active");
-  btnChangelog.classList.remove("active");
-  btnList.setAttribute("aria-pressed", "true");
-  btnChangelog.setAttribute("aria-pressed", "false");
+    element.replaceChildren(tag, content);
+  };
+
+  $("map-rank") && ($("map-rank").textContent = `#${demon.rank}`);
+  $("map-name") && ($("map-name").textContent = demon.name ?? "");
+  setInfo($("map-publisher"), "PUBLISHER", demon.publisher);
+  setInfo($("map-id"), "ID", demon.id);
+  setInfo($("map-gddltier"), "GDDL Tier", demon.gddltier);
+  setInfo($("map-idstier"), "IDS Tier", demon.idstier);
+
+  const videoContainer = $("map-video");
+  if (videoContainer) {
+    videoContainer.replaceChildren();
+
+    // Only allow HTTPS video embed URLs.
+    try {
+      const videoUrl = new URL(demon.video);
+      if (videoUrl.protocol === "https:") {
+        const iframe = document.createElement("iframe");
+        iframe.src = videoUrl.href;
+        iframe.allowFullscreen = true;
+        iframe.title = `${demon.name} video`;
+        videoContainer.appendChild(iframe);
+      } else {
+        videoContainer.textContent = "Invalid video URL";
+      }
+    } catch {
+      videoContainer.textContent = "Invalid video URL";
+    }
+  }
+
+  mapList?.querySelectorAll("li").forEach((element) => element.classList.remove("active"));
+  item?.classList.add("active");
+
+  btnList?.classList.add("active");
+  btnChangelog?.classList.remove("active");
+  btnList?.setAttribute("aria-pressed", "true");
+  btnChangelog?.setAttribute("aria-pressed", "false");
 }
 
-// ===========================
-// changeLog 표시 (기존 renderChangeLog 함수 그대로 유지)
-// ===========================
 function renderChangeLog() {
   if (!changeLogDiv) return;
 
-  changeLogDiv.innerHTML = "";
+  changeLogDiv.replaceChildren();
 
   changeLog.forEach((entry) => {
     const row = document.createElement("div");
     row.className = "change-log-entry";
 
-    const d = document.createElement("div");
-    d.className = "log-date";
-    d.textContent = entry.date;
+    const date = document.createElement("div");
+    date.className = "log-date";
+    date.textContent = entry.date ?? "";
 
     const detail = document.createElement("div");
     detail.className = "log-detail";
-    detail.textContent = entry.detail;
+    detail.textContent = entry.detail ?? "";
 
-    row.appendChild(d);
-    row.appendChild(detail);
-
+    row.append(date, detail);
     changeLogDiv.appendChild(row);
   });
 
   changeLogDiv.style.display = "block";
+  if (mapDetailsDiv) mapDetailsDiv.style.display = "none";
 
-  if (mapDetailsDiv) {
-    mapDetailsDiv.style.display = "none";
-  }
-
-  btnChangelog.classList.add("active");
-  btnList.classList.remove("active");
-
-  btnChangelog.setAttribute("aria-pressed", "true");
-  btnList.setAttribute("aria-pressed", "false");
+  btnChangelog?.classList.add("active");
+  btnList?.classList.remove("active");
+  btnChangelog?.setAttribute("aria-pressed", "true");
+  btnList?.setAttribute("aria-pressed", "false");
 }
 
-// ===========================
-// 초기 부트 (최종 정리)
-// ===========================
+function showMain() {
+  mainPage?.classList.add("active");
+  listPage?.classList.remove("active");
+  if (developerPage) developerPage.style.display = "none";
 
-document.addEventListener("DOMContentLoaded", () => {
-  // 1. 전역 변수에 HTML 요소 할당 (const/let 제거)
-  mapList = document.getElementById("map-list");
-  mapDetailsDiv = document.getElementById("map-details");
-  changeLogDiv = document.getElementById("change-log");
+  btnMain?.classList.add("active");
+  btnList?.classList.remove("active");
+  btnChangelog?.classList.remove("active");
 
-  btnList = document.getElementById("btn-list");
-  btnChangelog = document.getElementById("btn-changelog");
+  btnMain?.setAttribute("aria-pressed", "true");
+  btnList?.setAttribute("aria-pressed", "false");
+  btnChangelog?.setAttribute("aria-pressed", "false");
+}
 
-  mapRank = document.getElementById("map-rank");
-  mapName = document.getElementById("map-name");
-  mapPublisher = document.getElementById("map-publisher");
-  mapVideo = document.getElementById("map-video");
-  mapId = document.getElementById("map-id");
-  mapGddltier = document.getElementById("map-gddltier");
-  mapIdstier = document.getElementById("map-idstier");
+function showList() {
+  mainPage?.classList.remove("active");
+  listPage?.classList.add("active");
 
-  // ⭐️ HTML ID와 일치하도록 수정
-  searchInput = document.getElementById("search-input");
+  btnMain?.classList.remove("active");
+  btnList?.classList.add("active");
+  btnChangelog?.classList.remove("active");
 
-  if (!mapList) {
-    console.error(
-      "Error: 'map-list' ID를 가진 HTML 요소를 찾을 수 없습니다. index.html을 확인해주세요.",
-    );
+  btnMain?.setAttribute("aria-pressed", "false");
+  btnList?.setAttribute("aria-pressed", "true");
+  btnChangelog?.setAttribute("aria-pressed", "false");
+
+  buildLeftList();
+}
+
+function setChangeLog(text) {
+  const input = $("log-detail");
+  if (!input) return;
+
+  input.value = text;
+  input.focus();
+  input.setSelectionRange(input.value.length, input.value.length);
+}
+
+function getAdjacentLog(level) {
+  const rank = Number(level.rank);
+  const sorted = [...demons].sort((a, b) => Number(a.rank) - Number(b.rank));
+  const above = sorted.find((item) => Number(item.rank) === rank - 1);
+  const below = sorted.find((item) => Number(item.rank) === rank + 1);
+
+  if (rank === 1 && below) {
+    return `${level.name} has been placed at #${rank}, below ${below.name}.`;
+  }
+
+  if (!above && below) {
+    return `${level.name} has been placed at #${rank}, above ${below.name}.`;
+  }
+
+  if (above && below) {
+    return `${level.name} has been placed at #${rank}, above ${above.name} and below ${below.name}.`;
+  }
+
+  if (above) {
+    return `${level.name} has been placed at #${rank}, above ${above.name}.`;
+  }
+
+  return "";
+}
+
+async function addAutomaticLog(detail) {
+  if (!detail) return;
+
+  const date = new Date().toISOString().slice(0, 10);
+
+  try {
+    await adminRequest("/changelog", "POST", { date, detail });
+    await loadChangeLog();
+  } catch (error) {
+    console.error("Automatic changelog failed:", error);
+    setChangeLog(detail);
+    alert("레벨 변경은 완료됐지만 자동 Change Log 저장에 실패했습니다. 입력창에서 확인해주세요.");
+  }
+}
+
+function readLevelForm(prefix, includeRank = true) {
+  const level = {
+    name: $(`${prefix}-name`)?.value.trim() ?? "",
+    publisher: $(`${prefix}-publisher`)?.value.trim() ?? "",
+    video: $(`${prefix}-video`)?.value.trim() ?? "",
+    gddltier: $(`${prefix}-gddltier`)?.value.trim() ?? "",
+    idstier: $(`${prefix}-idstier`)?.value.trim() ?? "",
+  };
+
+  if (includeRank) {
+    const rankId = prefix === "edit" ? "editRank" : `${prefix}-rank`;
+    level.rank = Number($(rankId)?.value);
+  }
+
+  if (prefix === "add") {
+    level.id = $("add-id")?.value.trim() ?? "";
+  }
+
+  return level;
+}
+
+function validateLevel(level, includeId = false) {
+  const required = [
+    ...(includeId ? ["id"] : []),
+    "name",
+    "publisher",
+    "video",
+    "gddltier",
+    "idstier",
+  ];
+
+  for (const key of required) {
+    if (!level[key]) {
+      alert(`${key} 항목을 입력해주세요.`);
+      return false;
+    }
+  }
+
+  if (!Number.isInteger(level.rank) || level.rank < 1) {
+    alert("올바른 순위를 입력해주세요.");
+    return false;
+  }
+
+  try {
+    const url = new URL(level.video);
+    if (url.protocol !== "https:") throw new Error("HTTPS required");
+  } catch {
+    alert("Video에는 올바른 HTTPS URL을 입력해주세요.");
+    return false;
+  }
+
+  return true;
+}
+
+async function handleAdminLogin() {
+  const passwordInput = $("developer-password");
+  const errorElement = $("developer-login-error");
+  const password = passwordInput?.value ?? "";
+
+  if (!password) {
+    if (errorElement) errorElement.textContent = "비밀번호를 입력해주세요.";
     return;
   }
 
-  // 2. 버튼 이벤트 리스너 재정의
-  if (btnList) {
-    btnList.addEventListener("click", () => {
-      // ⭐ 페이지 전환 추가
-      mainPage.classList.remove("active");
-      listPage.classList.add("active");
-
-      btnList.classList.add("active");
-      btnChangelog.classList.remove("active");
-      btnMain.classList.remove("active");
-
-      btnList.setAttribute("aria-pressed", "true");
-      btnChangelog.setAttribute("aria-pressed", "false");
-      btnMain.setAttribute("aria-pressed", "false");
-
-      buildLeftList();
-    });
-  }
-
-  if (btnChangelog) {
-    btnChangelog.addEventListener("click", () => {
-      mainPage.classList.remove("active");
-      listPage.classList.add("active");
-
-      loadChangeLog();
-    });
-  }
-
-  // 3. 초기 맵 리스트 생성 및 첫 번째 항목 자동 선택
-  loadLevels();
-
-  // 4. 검색창 입력 이벤트 리스너 추가
-  if (searchInput) {
-    searchInput.addEventListener("input", () => buildLeftList());
-  }
-  // ===========================
-  // Main / List 페이지 전환 추가
-  // ===========================
-
-  const mainPage = document.getElementById("main-page");
-  const listPage = document.getElementById("list-page");
-  const btnMain = document.getElementById("btn-main");
-  const viewListBtn = document.getElementById("view-list-btn");
-
-  function showMain() {
-    mainPage.classList.add("active");
-    listPage.classList.remove("active");
-
-    btnMain.classList.add("active");
-    btnList.classList.remove("active");
-    btnChangelog.classList.remove("active");
-
-    btnMain.setAttribute("aria-pressed", "true");
-    btnList.setAttribute("aria-pressed", "false");
-    btnChangelog.setAttribute("aria-pressed", "false");
-  }
-
-  function showList() {
-    mainPage.classList.remove("active");
-    listPage.classList.add("active");
-
-    btnList.click();
-  }
-
-  if (btnMain) btnMain.addEventListener("click", showMain);
-  if (viewListBtn) viewListBtn.addEventListener("click", showList);
-
-  // ⭐ 시작할 때 Main 강제
-  showMain();
-});
-
-let developerToken = null;
-
-const developerButton = document.getElementById("developer-button");
-
-const developerLogin = document.getElementById("developer-login");
-
-const developerPassword = document.getElementById("developer-password");
-
-const developerLoginButton = document.getElementById("developer-login-button");
-
-const developerLoginClose = document.getElementById("developer-login-close");
-
-const developerLoginError = document.getElementById("developer-login-error");
-
-const developerPage = document.getElementById("developer-page");
-
-developerButton.addEventListener("click", () => {
-  developerLogin.style.display = "flex";
-
-  developerPassword.focus();
-});
-
-developerLoginClose.addEventListener("click", () => {
-  developerLogin.style.display = "none";
-
-  developerPassword.value = "";
-});
-
-developerLoginButton.addEventListener("click", async () => {
-  const password = developerPassword.value;
+  const loginButton = $("developer-login-button");
+  if (loginButton) loginButton.disabled = true;
 
   try {
-    const response = await fetch(`${API_URL}/api/login`, {
+    const response = await fetch(`${ADMIN_API_URL}/login`, {
       method: "POST",
-
-      headers: {
-        "Content-Type": "application/json",
-      },
-
-      body: JSON.stringify({
-        password,
-      }),
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ password }),
     });
 
-    const data = await response.json();
+    const data = await response.json().catch(() => ({}));
 
-    if (!response.ok) {
-      developerLoginError.textContent = "잘못된 비번이다 바부야.";
-
-      return;
+    if (!response.ok || !data.token) {
+      throw new Error(data.error || "잘못된 비밀번호입니다.");
     }
 
     developerToken = data.token;
+    if ($("developer-login")) $("developer-login").style.display = "none";
+    if (passwordInput) passwordInput.value = "";
+    if (errorElement) errorElement.textContent = "";
 
-    developerLogin.style.display = "none";
-
-    developerPage.style.display = "block";
-
-    mainPage.classList.remove("active");
-    listPage.classList.remove("active");
+    if (developerPage) developerPage.style.display = "block";
+    mainPage?.classList.remove("active");
+    listPage?.classList.remove("active");
   } catch (error) {
-    console.error(error);
-
-    developerLoginError.textContent = "Server error.";
+    if (errorElement) errorElement.textContent =
+      error.message || "로그인 서버에 연결할 수 없습니다.";
+  } finally {
+    if (loginButton) loginButton.disabled = false;
   }
-});
+}
 
-document
-  .getElementById("add-level-button")
-  .addEventListener("click", async () => {
+function bindEvents() {
+  $("developer-button")?.addEventListener("click", () => {
+    const modal = $("developer-login");
+    if (modal) modal.style.display = "flex";
+    $("developer-password")?.focus();
+  });
+
+  $("developer-login-close")?.addEventListener("click", () => {
+    if ($("developer-login")) $("developer-login").style.display = "none";
+    if ($("developer-password")) $("developer-password").value = "";
+    if ($("developer-login-error")) $("developer-login-error").textContent = "";
+  });
+
+  $("developer-login-button")?.addEventListener("click", handleAdminLogin);
+  $("developer-password")?.addEventListener("keydown", (event) => {
+    if (event.key === "Enter") handleAdminLogin();
+  });
+
+  btnMain?.addEventListener("click", showMain);
+  btnList?.addEventListener("click", showList);
+  $("view-list-btn")?.addEventListener("click", showList);
+
+  btnChangelog?.addEventListener("click", async () => {
+    mainPage?.classList.remove("active");
+    listPage?.classList.add("active");
+    await loadChangeLog();
+  });
+
+  searchInput?.addEventListener("input", buildLeftList);
+
+  $("add-level-button")?.addEventListener("click", async () => {
+    const level = readLevelForm("add");
+
+    if (!validateLevel(level, true)) return;
 
     showLoading("레벨 추가중...");
 
-    try{
-      const rank = Number(document.getElementById("add-rank").value);
+    try {
+      await adminRequest("/levels", "POST", level);
+      await loadLevels(false);
 
-      const level = {
-        rank: rank,
-        name: document.getElementById("add-name").value,
-        publisher: document.getElementById("add-publisher").value,
-        video: document.getElementById("add-video").value,
-        id: document.getElementById("add-id").value,
-        gddltier: document.getElementById("add-gddltier").value,
-        idstier: document.getElementById("add-idstier").value,
-      };
-
-      // 현재 레벨 목록 저장
-      const oldLevels = [...demons];
-
-      const response = await fetch(`${API_URL}/api/levels`, {
-        method: "POST",
-
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${developerToken}`,
-        },
-
-        body: JSON.stringify(level),
-      });
-
-      const data = await response.json();
-
-      if (!response.ok) {
-        alert(data.error);
-        return;
-      }
+      const added = demons.find((item) => String(item.id) === String(level.id));
+      if (added) await addAutomaticLog(getAdjacentLog(added));
 
       alert("Level added!");
-
-      // 새 레벨을 포함한 목록
-      await loadLevels();
-
-      // 현재 demons를 rank 순서로 정렬
-      const sortedLevels = [...demons].sort(
-        (a, b) => Number(a.rank) - Number(b.rank)
-      );
-
-      const newLevel = sortedLevels.find(
-        (l) => String(l.id) === String(level.id)
-      );
-
-      if (!newLevel) {
-        return;
-      }
-
-      const newRank = Number(newLevel.rank);
-
-      const aboveLevel = sortedLevels.find(
-        (l) => Number(l.rank) === newRank - 1
-      );
-
-      const belowLevel = sortedLevels.find(
-        (l) => Number(l.rank) === newRank + 1
-      );
-
-      let logText = "";
-
-      // 1위
-      if (newRank === 1) {
-        if (belowLevel) {
-          logText =
-            `${newLevel.name} has been placed at #${newRank}, ` +
-            `below ${belowLevel.name}.`;
-        }
-      }
-
-      // 마지막 순위
-      else if (!aboveLevel) {
-        if (belowLevel) {
-          logText =
-            `${newLevel.name} has been placed at #${newRank}, ` +
-            `above ${belowLevel.name}.`;
-        }
-      }
-
-      // 중간
-      else if (aboveLevel && belowLevel) {
-        logText =
-          `${newLevel.name} has been placed at #${newRank}, ` +
-          `above ${aboveLevel.name} and below ${belowLevel.name}.`;
-      }
-
-      if (logText) {
-        setChangeLog(logText);
-      }
     } catch (error) {
-      console.error(error);
-      alert("레벨 추가 중 오류가 발생했습니다.");
-
+      showError(error.message || "레벨 추가 중 오류가 발생했습니다.", error);
     } finally {
       hideLoading();
     }
   });
 
-document
-  .getElementById("load-edit-level")
-  .addEventListener("click", async () => {
-    const id = document.getElementById("edit-id").value;
+  $("load-edit-level")?.addEventListener("click", async () => {
+    const id = $("edit-id")?.value.trim();
 
     if (!id) {
       alert("Level ID를 입력하세요.");
       return;
     }
 
-    const response = await fetch(`${API_URL}/api/levels/${id}`);
+    try {
+      const rows = await readSupabase(
+        "levels",
+        `select=*&id=eq.${encodeURIComponent(id)}&limit=1`,
+      );
 
-    if (!response.ok) {
-      alert("Level not found.");
+      const level = rows[0];
+      if (!level) {
+        alert("Level not found.");
+        return;
+      }
 
+      $("editRank").value = level.rank ?? "";
+      $("edit-name").value = level.name ?? "";
+      $("edit-publisher").value = level.publisher ?? "";
+      $("edit-video").value = level.video ?? "";
+      $("edit-gddltier").value = level.gddltier ?? "";
+      $("edit-idstier").value = level.idstier ?? "";
+    } catch (error) {
+      showError("레벨 정보를 불러오지 못했습니다.", error);
+    }
+  });
+
+  $("edit-level-button")?.addEventListener("click", async () => {
+    const id = $("edit-id")?.value.trim();
+    const oldLevel = demons.find((item) => String(item.id) === String(id));
+
+    if (!id || !oldLevel) {
+      alert("수정할 레벨을 찾을 수 없습니다.");
       return;
     }
 
-    const level = await response.json();
+    const level = readLevelForm("edit");
+    if (!validateLevel(level)) return;
 
-    document.getElementById("edit-name").value = level.name;
-
-    document.getElementById("edit-publisher").value = level.publisher;
-
-    document.getElementById("edit-video").value = level.video;
-
-    document.getElementById("edit-gddltier").value = level.gddltier;
-
-    document.getElementById("edit-idstier").value = level.idstier;
-  });
-
-document
-  .getElementById("edit-level-button")
-  .addEventListener("click", async () => {
-
+    const oldRank = Number(oldLevel.rank);
     showLoading("레벨 업데이트중...");
 
     try {
+      await adminRequest(`/levels/${encodeURIComponent(id)}`, "PUT", level);
+      await loadLevels(false);
 
-      const id = document.getElementById("edit-id").value;
-
-      // 수정 전 레벨 찾기
-      const oldLevel = demons.find(
-        (l) => String(l.id) === String(id)
-      );
-
-      if (!oldLevel) {
-        alert("수정할 레벨을 찾을 수 없습니다.");
-        return;
-      }
-
-      const oldRank = Number(oldLevel.rank);
-
-      const level = {
-        name: document.getElementById("edit-name").value,
-        publisher: document.getElementById("edit-publisher").value,
-        video: document.getElementById("edit-video").value,
-        gddltier: document.getElementById("edit-gddltier").value,
-        idstier: document.getElementById("edit-idstier").value,
-        rank: Number(document.getElementById("editRank").value),
-      };
-
-      const newRank = level.rank;
-
-      const response = await fetch(`${API_URL}/api/levels/${id}`, {
-        method: "PUT",
-
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${developerToken}`,
-        },
-
-        body: JSON.stringify(level),
-      });
-
-      const data = await response.json();
-
-      if (!response.ok) {
-        alert(data.error);
-        return;
+      const updated = demons.find((item) => String(item.id) === String(id));
+      if (updated && oldRank !== Number(updated.rank)) {
+        await addAutomaticLog(getAdjacentLog(updated));
       }
 
       alert("Level updated!");
-
-      await loadLevels();
-
-      // demons 사용
-      const sortedLevels = [...demons].sort(
-        (a, b) => Number(a.rank) - Number(b.rank)
-      );
-
-      const updatedLevel = sortedLevels.find(
-        (l) => String(l.id) === String(id)
-      );
-
-      if (!updatedLevel) return;
-
-      // 순위가 바뀐 경우에만 Change Log 자동 생성
-      if (oldRank !== newRank) {
-        const aboveLevel = sortedLevels.find(
-          (l) => Number(l.rank) === newRank - 1
-        );
-
-        const belowLevel = sortedLevels.find(
-          (l) => Number(l.rank) === newRank + 1
-        );
-
-        let logText = "";
-
-        if (newRank === 1) {
-          if (belowLevel) {
-            logText =
-              `${updatedLevel.name} has been placed at #${newRank}, ` +
-              `below ${belowLevel.name}.`;
-          }
-        } else if (!belowLevel) {
-          if (aboveLevel) {
-            logText =
-              `${updatedLevel.name} has been placed at #${newRank}, ` +
-              `above ${aboveLevel.name}.`;
-          }
-        } else if (aboveLevel && belowLevel) {
-          logText =
-            `${updatedLevel.name} has been placed at #${newRank}, ` +
-            `above ${aboveLevel.name} and below ${belowLevel.name}.`;
-        }
-
-        if (logText) {
-          setChangeLog(logText);
-        }
-      }
     } catch (error) {
-      console.error(error);
-      alert("레벨 수정 중 오류가 발생했습니다.");
-
+      showError(error.message || "레벨 수정 중 오류가 발생했습니다.", error);
     } finally {
       hideLoading();
     }
   });
 
-document
-  .getElementById("add-log-button")
-  .addEventListener("click", async () => {
+  $("add-log-button")?.addEventListener("click", async () => {
     const log = {
-      date: document.getElementById("log-date").value,
-
-      detail: document.getElementById("log-detail").value,
+      date: $("log-date")?.value.trim(),
+      detail: $("log-detail")?.value.trim(),
     };
 
-    const response = await fetch(`${API_URL}/api/changelog`, {
-      method: "POST",
-
-      headers: {
-        "Content-Type": "application/json",
-
-        Authorization: `Bearer ${developerToken}`,
-      },
-
-      body: JSON.stringify(log),
-    });
-
-    const data = await response.json();
-
-    if (!response.ok) {
-      alert(data.error);
-
+    if (!log.date || !log.detail) {
+      alert("날짜와 내용을 모두 입력해주세요.");
       return;
     }
 
-    alert("Change Log added!");
-
-    document.getElementById("log-date").value = "";
-
-    document.getElementById("log-detail").value = "";
+    try {
+      await adminRequest("/changelog", "POST", log);
+      $("log-date").value = "";
+      $("log-detail").value = "";
+      await loadChangeLog();
+      alert("Change Log added!");
+    } catch (error) {
+      showError(error.message || "Change Log 저장에 실패했습니다.", error);
+    }
   });
 
-document.getElementById("developer-logout").addEventListener("click", () => {
-  developerToken = null;
+  $("developer-logout")?.addEventListener("click", () => {
+    developerToken = null;
+    if (developerPage) developerPage.style.display = "none";
+    showMain();
+  });
 
-  developerPage.style.display = "none";
+  $("delete-level-button")?.addEventListener("click", async () => {
+    const id = $("delete-id")?.value.trim();
 
-  showMain();
-});
+    if (!id) {
+      alert("Level ID를 입력해주세요.");
+      return;
+    }
 
-const deleteIdInput = document.getElementById("delete-id");
-const deleteLevelButton = document.getElementById("delete-level-button");
+    const target = demons.find((item) => String(item.id) === String(id));
+    if (!target) {
+      alert("해당 레벨을 찾을 수 없습니다.");
+      return;
+    }
 
-if (deleteLevelButton) {
-  deleteLevelButton.addEventListener("click", async () => {
+    if (!confirm(`정말 "${target.name}" (#${target.rank}) 레벨을 삭제하시겠습니까?`)) {
+      return;
+    }
 
-    showLoading("레벨 제거중 ...");
+    showLoading("레벨 제거중...");
 
     try {
-      const id = deleteIdInput.value.trim();
+      const deletedName = target.name;
+      const deletedRank = Number(target.rank);
 
-      if (!id) {
-        alert("Level ID를 입력해주세요.");
-        return;
-      }
+      await adminRequest(`/levels/${encodeURIComponent(id)}`, "DELETE");
+      $("delete-id").value = "";
 
-      const targetLevel = demons.find(
-        (l) => String(l.id) === String(id)
+      await loadLevels(false);
+
+      await addAutomaticLog(
+        `${deletedName} has been removed from the list at #${deletedRank}.`,
       );
 
-      if (!targetLevel) {
-        alert("해당 레벨을 찾을 수 없습니다.");
-        return;
-      }
-
-      const confirmed = confirm(
-        `정말 ID ${id} 레벨을 삭제하시겠습니까?`
-      );
-
-      if (!confirmed) return;
-
-      try {
-        const response = await fetch(
-          `${API_URL}/api/levels/${encodeURIComponent(id)}`,
-          {
-            method: "DELETE",
-            headers: {
-              Authorization: `Bearer ${developerToken}`,
-            },
-          }
-        );
-
-        const data = await response.json();
-
-        if (!response.ok) {
-          alert(data.error || "레벨 삭제에 실패했습니다.");
-          return;
-        }
-
-        alert(`"${data.level.name}" 레벨이 삭제되었습니다.`);
-
-        const deletedName = targetLevel.name;
-        const deletedRank = Number(targetLevel.rank);
-
-        deleteIdInput.value = "";
-
-        await loadLevels();
-
-        // 삭제 후 남은 레벨 정렬
-        const sortedLevels = [...levels].sort(
-          (a, b) => Number(a.rank) - Number(b.rank)
-        );
-
-        // 삭제된 자리에 있던 다음 레벨
-        const nextLevel = sortedLevels.find(
-          (l) => Number(l.rank) === deletedRank
-        );
-
-        let logText =
-          `${deletedName} has been removed from the list at #${deletedRank}.`;
-
-        if (logText) {
-          setChangeLog(logText);
-        }
-
-      } catch (error) {
-        console.error(error);
-        alert("서버와 통신할 수 없습니다. \n (아마도 괜찮을겁니다.)");
-      }
+      alert(`"${deletedName}" 레벨이 삭제되었습니다.`);
     } catch (error) {
-      console.error(error);
-      alert("레벨 제거 중 오류가 발생했습니다.");
-
+      showError(error.message || "레벨 삭제에 실패했습니다.", error);
     } finally {
       hideLoading();
     }
   });
+
+  $("log-detail") &&
+    document.querySelectorAll(".log-template").forEach((button) => {
+      button.addEventListener("click", () => {
+        const input = $("log-detail");
+        input.value = button.dataset.template || "";
+        input.focus();
+        input.setSelectionRange(input.value.length, input.value.length);
+      });
+    });
+
+  if (toggleListBtn && leftPanel) {
+    const updateToggleButtonPosition = () => {
+      if (leftPanel.classList.contains("list-hidden")) {
+        toggleListBtn.style.left = "0px";
+      } else {
+        toggleListBtn.style.left = `${leftPanel.getBoundingClientRect().right}px`;
+      }
+    };
+
+    toggleListBtn.addEventListener("click", () => {
+      const hidden = leftPanel.classList.toggle("list-hidden");
+      toggleListBtn.textContent = hidden ? "›" : "‹";
+      toggleListBtn.setAttribute("aria-label", hidden ? "Show List" : "Hide List");
+      requestAnimationFrame(updateToggleButtonPosition);
+    });
+
+    window.addEventListener("resize", updateToggleButtonPosition);
+
+    if (typeof ResizeObserver !== "undefined") {
+      const observer = new ResizeObserver(updateToggleButtonPosition);
+      observer.observe(leftPanel);
+    }
+
+    window.addEventListener("load", () => {
+      requestAnimationFrame(updateToggleButtonPosition);
+    });
+
+    requestAnimationFrame(updateToggleButtonPosition);
+  }
 }
 
-// 로그 템플릿
+document.addEventListener("DOMContentLoaded", async () => {
+  mapList = $("map-list");
+  mapDetailsDiv = $("map-details");
+  changeLogDiv = $("change-log");
 
-const logDetail = document.getElementById("log-detail");
+  btnMain = $("btn-main");
+  btnList = $("btn-list");
+  btnChangelog = $("btn-changelog");
 
-document.querySelectorAll(".log-template").forEach((button) => {
-  button.addEventListener("click", () => {
-    logDetail.value = button.dataset.template;
+  mainPage = $("main-page");
+  listPage = $("list-page");
+  developerPage = $("developer-page");
 
-    // 텍스트를 넣은 뒤 textarea에 포커스
-    logDetail.focus();
+  searchInput = $("search-input");
+  loadingScreen = $("loading-screen");
+  loadingText = $("loading-text");
+  leftPanel = $("left-panel");
+  toggleListBtn = $("toggle-list-btn");
 
-    // 커서를 맨 뒤로 이동
-    logDetail.setSelectionRange(
-      logDetail.value.length,
-      logDetail.value.length
-    );
-  });
-});
-
-
-// 리스트 숨기기
-const toggleListBtn = document.getElementById("toggle-list-btn");
-const leftPanel = document.getElementById("left-panel");
-
-function updateToggleButtonPosition() {
-  if (leftPanel.classList.contains("list-hidden")) {
-    toggleListBtn.style.left = "0px";
+  if (
+    SUPABASE_URL.includes("YOUR_PROJECT_ID") ||
+    SUPABASE_ANON_KEY.includes("YOUR_SUPABASE")
+  ) {
+    console.error("Set SUPABASE_URL and SUPABASE_ANON_KEY in script.js.");
+    alert("script.js의 Supabase URL과 공개 키를 먼저 설정해주세요.");
     return;
   }
 
-  const rect = leftPanel.getBoundingClientRect();
+  bindEvents();
+  showMain();
 
-  toggleListBtn.style.left = `${rect.right}px`;
-}
-
-toggleListBtn.addEventListener("click", () => {
-  const hidden = leftPanel.classList.toggle("list-hidden");
-
-  if (hidden) {
-    toggleListBtn.textContent = "›";
-    toggleListBtn.setAttribute("aria-label", "Show List");
-  } else {
-    toggleListBtn.textContent = "‹";
-    toggleListBtn.setAttribute("aria-label", "Hide List");
-  }
-
-  // 리스트가 나타난 다음 위치 계산
-  requestAnimationFrame(updateToggleButtonPosition);
+  await loadLevels();
 });
-
-
-// 화면 크기 변경
-window.addEventListener("resize", updateToggleButtonPosition);
-
-
-// 리스트 크기가 변경될 때마다 자동으로 위치 갱신
-const resizeObserver = new ResizeObserver(() => {
-  updateToggleButtonPosition();
-});
-
-resizeObserver.observe(leftPanel);
-
-
-// 페이지가 완전히 로드된 후 계산
-window.addEventListener("load", () => {
-  requestAnimationFrame(updateToggleButtonPosition);
-});
-
-// 초기 계산
-requestAnimationFrame(updateToggleButtonPosition);
-
-
-// 로그 입력칸 자동 변경
-
-function getLevelName(level) {
-  return level?.name || "";
-}
-
-function setChangeLog(text) {
-  const logDetail = document.getElementById("log-detail");
-
-  if (logDetail) {
-    logDetail.value = text;
-    logDetail.focus();
-
-    logDetail.setSelectionRange(
-      logDetail.value.length,
-      logDetail.value.length
-    );
-  }
-}
-
-// 로딩 화면
-
-const loadingScreen = document.getElementById("loading-screen");
-const loadingText = document.getElementById("loading-text");
-
-function showLoading(text = null) {
-  const message =
-    text ||
-    loadingMessages[
-      Math.floor(Math.random() * loadingMessages.length)
-    ];
-
-  loadingText.textContent = message;
-
-  loadingScreen.classList.remove("hidden");
-}
-
-function hideLoading() {
-  loadingScreen.classList.add("hidden");
-}
