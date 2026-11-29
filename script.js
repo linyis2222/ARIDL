@@ -28,57 +28,70 @@ let saveBar = null;
 const gddlCache = new Map();
 const gddlRequests = new Map();
 
-async function fetchGddlInfo(levelId) {
-  const id = String(levelId);
-
-  if (gddlCache.has(id)) {
-    return gddlCache.get(id);
-  }
-
-  if (gddlRequests.has(id)) {
-    return gddlRequests.get(id);
-  }
-
-  const request = (async () => {
-    const response = await fetch(
-      `https://gdladder.com/api/level/${encodeURIComponent(id)}`
-    );
-
-    if (!response.ok) {
-      throw new Error(`GDDL API error (${response.status})`);
+async function fetchGddlInfo(id) {
+    if (gddlCache.has(id)) {
+        return gddlCache.get(id);
     }
 
-    const data = await response.json();
-
-    if (
-      !data ||
-      !data.Meta ||
-      String(data.Meta.ID) !== id ||
-      typeof data.Rating !== "number"
-    ) {
-      throw new Error("Invalid GDDL API response.");
+    if (gddlRequests.has(id)) {
+        return gddlRequests.get(id);
     }
 
-    const result = {
-      tier: Math.round(data.Rating),
-      rating: data.Rating,
-      enjoyment: data.Enjoyment,
-      ratingCount: data.RatingCount,
-      enjoymentCount: data.EnjoymentCount,
-      difficulty: data.Meta.Difficulty,
-    };
+    const request = (async () => {
+        try {
+            const response = await fetch(
+                `${SUPABASE_URL}/functions/v1/gddl-proxy/${id}`,
+                {
+                    method: "GET",
+                    headers: {
+                        apikey: SUPABASE_KEY,
+                    },
+                }
+            );
 
-    gddlCache.set(id, result);
-    return result;
-  })();
+            if (!response.ok) {
+                const error = await response.json().catch(() => ({}));
 
-  gddlRequests.set(id, request);
+                throw new Error(
+                    error.details ||
+                    error.error ||
+                    `HTTP ${response.status}`
+                );
+            }
 
-  try {
-    return await request;
-  } finally {
-    gddlRequests.delete(id);
-  }
+            const data = await response.json();
+
+            if (
+                !data?.Meta ||
+                Number(data.Meta.ID) !== Number(id) ||
+                typeof data.Rating !== "number"
+            ) {
+                throw new Error("Invalid GDDL response");
+            }
+
+            const result = {
+                tier: Math.round(data.Rating),
+                rating: data.Rating,
+                enjoyment: data.Enjoyment,
+                ratingCount: data.RatingCount,
+                enjoymentCount: data.EnjoymentCount,
+                difficulty: data.Meta.Difficulty,
+            };
+
+            gddlCache.set(id, result);
+
+            return result;
+        } catch (error) {
+            console.error("GDDL API error:", error);
+            throw error;
+        } finally {
+            gddlRequests.delete(id);
+        }
+    })();
+
+    gddlRequests.set(id, request);
+
+    return request;
 }
 
 async function updateGddlInfo(levelId) {
